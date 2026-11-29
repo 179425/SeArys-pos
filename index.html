@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8"/>
+    <title>SeArys Punto de Venta</title>
+    <meta name="viewport" content="width=1280"/>
+    <meta name="theme-color" content="#0f766e"/>
+</head>
+<body>
+
+<!-- Íconos (sprite SVG). Se usan con <svg class="i"><use href="#i-nombre"/></svg>, también desde el JS. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.3-4.3"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+        <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7 12 12l8.7-5"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+        <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+        <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></symbol>
+        <symbol id="i-cash" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></symbol>
+        <symbol id="i-card" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></symbol>
+        <symbol id="i-transfer" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15-6.7L3 8M3 3v5h5M3 12a9 9 0 0 0 15 6.7L21 16M21 21v-5h-5"/></symbol>
+    </defs>
+</svg>
+
+<!-- Avisos (toast) -->
+<div id="msgBox" role="status" aria-live="polite"></div>
+
+<!-- Barra superior -->
+<header class="appbar">
+    <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg class="i"><use href="#i-package"/></svg></span>
+        <span class="brand-name">SeArys <span class="brand-sub">Punto de venta</span></span>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Secciones">
+        <button id="tabVenta" class="tab active" role="tab" aria-selected="true" data-view="venta">
+            <svg class="i"><use href="#i-cart"/></svg><span>Venta</span>
+        </button>
+        <button id="tabHistorial" class="tab" role="tab" aria-selected="false" data-view="historial">
+            <svg class="i"><use href="#i-history"/></svg><span>Ventas del día</span>
+        </button>
+    </nav>
+
+    <div class="appbar-right">
+        <button type="button" id="refreshInventory" class="icon-btn" title="Actualizar inventario y precios" aria-label="Actualizar inventario">
+            <svg class="i"><use href="#i-refresh"/></svg>
+        </button>
+        <div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">En línea</div>
+    </div>
+</header>
+
+<!-- ============================================
+     VISTA: VENTA
+     ============================================ -->
+<main id="viewVenta" class="view active">
+    <section class="sale-left" aria-label="Productos de la venta">
+        <div class="field-search">
+            <div class="input-wrap search big">
+                <svg class="i lead"><use href="#i-search"/></svg>
+                <input type="text" id="find" class="field-input" placeholder="Escanea un código o escribe el nombre del producto…" autocomplete="off" aria-label="Buscar o escanear producto" aria-controls="searchResults">
+                <kbd class="key">F2</kbd>
+            </div>
+            <div id="searchResults" class="search-results" hidden></div>
+        </div>
+
+        <div class="cart-panel">
+            <div class="cart-head" aria-hidden="true">
+                <span>#</span><span>Producto</span><span class="c">Cantidad</span><span class="r">Precio</span><span class="r">Total</span><span></span>
+            </div>
+            <div id="cartList" class="cart-list"></div>
+        </div>
+
+        <p class="hint-bar">
+            <span><kbd class="key">Enter</kbd> agrega el producto resaltado</span>
+            <span><kbd class="key">5*</kbd> antes del código = cantidad</span>
+            <span><kbd class="key">F4</kbd> cobrar</span>
+        </p>
+    </section>
+
+    <aside class="sale-right empty-state" id="cartSummary" aria-label="Resumen de la venta">
+        <div class="total-block">
+            <span class="total-label">Total a cobrar</span>
+            <strong class="total-value" id="sumTotal">$0</strong>
+        </div>
+
+        <dl class="sum-rows">
+            <div class="sum-row"><dt>Unidades</dt><dd id="sumUnits">0</dd></div>
+            <div class="sum-row"><dt>Subtotal</dt><dd id="sumSubtotal">$0</dd></div>
+            <div class="sum-row muted" id="sumDiscountRow"><dt>Descuento</dt><dd id="sumDiscount">$0</dd></div>
+        </dl>
+
+        <div class="sale-actions-col">
+            <button type="button" id="chargeBtn" class="btn-charge" disabled>
+                Cobrar <kbd class="key key-on-dark">F4</kbd>
+            </button>
+            <button type="button" id="clearBtn" class="btn-secondary" disabled>
+                <svg class="i"><use href="#i-trash"/></svg> Vaciar venta
+            </button>
+        </div>
+    </aside>
+</main>
+
+<!-- ============================================
+     VISTA: VENTAS DEL DÍA
+     ============================================ -->
+<main id="viewHistorial" class="view">
+    <section class="history-wrap">
+        <div class="history-header">
+            <h2 class="history-title">Ventas</h2>
+            <div class="history-tools">
+                <label for="filterDate" class="sr-only">Fecha</label>
+                <div class="input-wrap picker date">
+                    <svg class="i lead"><use href="#i-calendar"/></svg>
+                    <input type="date" id="filterDate" class="field-input">
+                </div>
+                <button type="button" id="histRefresh" class="icon-btn dark" title="Recargar" aria-label="Recargar ventas">
+                    <svg class="i"><use href="#i-refresh"/></svg>
+                </button>
+            </div>
+        </div>
+        <div id="histSummary" class="stats"></div>
+        <div id="salesList" class="sales-list"></div>
+    </section>
+</main>
+
+<!-- ============================================
+     MODAL: COBRO
+     ============================================ -->
+<div id="checkoutModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="checkoutTitle">
+    <form id="checkoutForm" class="modal-content modal-lg" novalidate>
+        <header class="modal-header">
+            <h3 id="checkoutTitle">Cobrar</h3>
+            <button type="button" id="coClose" class="modal-close" aria-label="Cerrar">
+                <svg class="i"><use href="#i-x"/></svg>
+            </button>
+        </header>
+
+        <div class="modal-body co-grid">
+            <section class="co-left" aria-label="Total">
+                <div class="co-total">
+                    <span>Total a cobrar</span>
+                    <strong id="coTotal">$0</strong>
+                </div>
+                <dl class="sum-rows">
+                    <div class="sum-row"><dt>Unidades</dt><dd id="coUnits">0</dd></div>
+                    <div class="sum-row"><dt>Subtotal</dt><dd id="coSubtotal">$0</dd></div>
+                    <div class="sum-row"><dt>Descuento</dt><dd id="coDiscountLine">$0</dd></div>
+                </dl>
+
+                <div class="field">
+                    <label for="coDiscount">Descuento</label>
+                    <div class="discount-input">
+                        <div class="seg" role="group" aria-label="Tipo de descuento">
+                            <button type="button" data-dmode="amount" class="active">$</button>
+                            <button type="button" data-dmode="percent">%</button>
+                        </div>
+                        <input type="number" id="coDiscount" class="field-input num" min="0" step="any" inputmode="decimal" placeholder="0" autocomplete="off">
+                    </div>
+                </div>
+            </section>
+
+            <section class="co-right" aria-label="Forma de pago">
+                <div class="field">
+                    <span class="field-label" id="methodLabel">Forma de pago</span>
+                    <div class="methods" role="radiogroup" aria-labelledby="methodLabel">
+                        <button type="button" role="radio" data-method="efectivo" class="method active" aria-checked="true"><svg class="i"><use href="#i-cash"/></svg>Efectivo</button>
+                        <button type="button" role="radio" data-method="tarjeta" class="method" aria-checked="false"><svg class="i"><use href="#i-card"/></svg>Tarjeta</button>
+                        <button type="button" role="radio" data-method="transferencia" class="method" aria-checked="false"><svg class="i"><use href="#i-transfer"/></svg>Transferencia</button>
+                    </div>
+                </div>
+
+                <div id="coCashBox" class="cash-box">
+                    <div class="field">
+                        <label for="coReceived">Efectivo recibido <span class="optional">(vacío = pago exacto)</span></label>
+                        <div class="input-wrap prefix">
+                            <span>$</span>
+                            <input type="number" id="coReceived" class="field-input num big-num" min="0" step="any" inputmode="decimal" autocomplete="off">
+                        </div>
+                    </div>
+                    <div id="coQuick" class="quick"></div>
+                    <div class="change-box" id="coChangeBox">
+                        <span id="coChangeLabel">Cambio</span>
+                        <strong id="coChange">$0</strong>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <footer class="modal-footer">
+            <span class="footer-hint"><kbd class="key">Enter</kbd> registra · <kbd class="key">Esc</kbd> cierra</span>
+            <button type="button" id="coCancel" class="btn-secondary">Cancelar</button>
+            <button type="submit" id="coConfirm" class="btn-charge modal-save"><span id="coConfirmLabel">Registrar venta</span></button>
+        </footer>
+    </form>
+</div>
+
+<!-- ============================================
+     MODAL: RECIBO
+     ============================================ -->
+<div id="receiptModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="receiptTitle">
+    <div class="modal-content modal-sm">
+        <header class="modal-header">
+            <h3 id="receiptTitle">Venta registrada</h3>
+            <button type="button" id="receiptClose" class="modal-close" aria-label="Cerrar">
+                <svg class="i"><use href="#i-x"/></svg>
+            </button>
+        </header>
+        <div class="modal-body receipt-body">
+            <div id="receiptBanner" class="receipt-banner" hidden></div>
+            <div id="receiptPreview" class="receipt-paper"></div>
+        </div>
+        <footer class="modal-footer receipt-footer">
+            <label class="check"><input type="checkbox" id="autoPrint"> Imprimir al cobrar</label>
+            <button type="button" id="receiptPrintBtn" class="btn-secondary"><svg class="i"><use href="#i-printer"/></svg> Imprimir</button>
+            <button type="button" id="receiptNewSale" class="btn-charge modal-save">Nueva venta</button>
+        </footer>
+    </div>
+</div>
+
+<!-- Área de impresión (80 mm): solo tiene contenido mientras se imprime -->
+<div id="printArea" aria-hidden="true"></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
