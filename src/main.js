@@ -6,8 +6,9 @@ import { $, logger, notify, isModalOpen } from './js/utils.js';
 import { inventory, REFRESH_EVERY_MS } from './js/config.js';
 import { cargarInventario } from './js/products.js';
 import { renderCart, initCartEvents, clearCart, restoreSession, enableSessionSaving } from './js/cart.js';
-import { initSearch, focusSearch } from './js/search.js';
-import { initCheckout, openCheckout, closeCheckout } from './js/checkout.js';
+import { initSearch, focusSearch, refreshSearch } from './js/search.js';
+import { startRealtime } from './js/realtime.js';
+import { initCheckout, openCheckout, closeCheckout, refreshCheckoutIfOpen } from './js/checkout.js';
 import { initReceipt, closeReceipt } from './js/receipt.js';
 import { initHistory, cargarVentas } from './js/history.js';
 
@@ -63,6 +64,22 @@ async function refreshInventory({ quiet = false } = {}) {
     return ok;
 }
 
+// ── Stock en vivo ───────────────────────────────────────────
+function updateLiveStatus(live) {
+    const el = $('connectionIndicator');
+    if (!el || el.classList.contains('offline')) return;
+    el.textContent = live ? 'En línea · en vivo' : 'En línea';
+    el.title = live ? 'El stock y los precios se actualizan solos' : 'Actualización en vivo no disponible: el inventario se refresca cada 5 minutos';
+}
+
+function startLiveInventory() {
+    startRealtime({
+        onChange: () => { renderCart(); refreshSearch(); refreshCheckoutIfOpen(); },
+        onReload: () => refreshInventory({ quiet: true }).then(() => { refreshSearch(); refreshCheckoutIfOpen(); }),
+        onStatus: updateLiveStatus
+    });
+}
+
 // ── Atajos de teclado ───────────────────────────────────────
 function setupShortcuts() {
     document.addEventListener('keydown', (e) => {
@@ -114,6 +131,7 @@ async function startApp() {
     }
     renderCart();
     focusSearch();
+    if (ok) startLiveInventory();
 
     // El stock y los precios cambian desde Recepción u otros puestos: se refrescan solos
     setInterval(() => {

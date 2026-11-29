@@ -8,6 +8,22 @@ import { money, formatInt } from './presentations.js';
 const AUTOPRINT_KEY = 'searys_pos_autoprint';
 let current = null;
 
+/** Líneas de pago: cada medio con lo que realmente cobró, y el cambio si lo hubo. */
+function paymentRows(sale, row) {
+    const pays = Array.isArray(sale.payments) ? sale.payments : [];
+    const change = Number(sale.change_given) || 0;
+
+    if (pays.length === 0) {   // ventas guardadas antes del pago mixto
+        return row('Pago', escapeHtml(PAYMENT_METHODS[sale.payment_method] || sale.payment_method))
+            + (sale.payment_method === 'efectivo' ? row('Recibido', money(sale.amount_received)) + row('Cambio', money(change)) : '');
+    }
+
+    const lines = pays.map(p => row(escapeHtml(PAYMENT_METHODS[p.method] || p.method), money(p.amount))).join('');
+    const cash = pays.find(p => p.method === 'efectivo');
+    if (!cash) return lines;
+    return lines + row('Efectivo recibido', money(Number(cash.amount) + change)) + row('Cambio', money(change));
+}
+
 /** HTML del recibo a partir de una fila de `sales` (sirve para venta nueva y reimpresión). */
 export function receiptHtml(sale) {
     const items = Array.isArray(sale.items) ? sale.items : [];
@@ -43,10 +59,7 @@ export function receiptHtml(sale) {
             ${row('TOTAL', money(sale.total_amount), 'rc-total')}
             ${Number(sale.total_iva) > 0 ? row('IVA incluido', money(sale.total_iva), 'rc-small') : ''}
             <div class="rc-sep"></div>
-            ${row('Pago', escapeHtml(PAYMENT_METHODS[sale.payment_method] || sale.payment_method))}
-            ${sale.payment_method === 'efectivo'
-                ? row('Recibido', money(sale.amount_received)) + row('Cambio', money(sale.change_given))
-                : ''}
+            ${paymentRows(sale, row)}
             <div class="rc-sep"></div>
             <div class="rc-foot">${escapeHtml(BUSINESS.footer)}</div>
         </div>`;
@@ -59,7 +72,8 @@ export function showReceipt(sale, { justSold = false } = {}) {
     $('receiptPreview').innerHTML = receiptHtml(sale);
 
     const banner = $('receiptBanner');
-    const showChange = justSold && sale.payment_method === 'efectivo';
+    const hasCash = sale.payment_method === 'efectivo' || (sale.payments || []).some(p => p.method === 'efectivo');
+    const showChange = justSold && hasCash;
     banner.hidden = !justSold;
     if (justSold) {
         banner.innerHTML = showChange

@@ -9,11 +9,11 @@ import { sb, PAYMENT_METHODS } from './config.js';
 import {
     resolveCart, currentDiscount, discountState, clearCart, renderCart, renderSummary, pruneCart
 } from './cart.js';
-import { cartTotals, stockIssues, quickCashOptions, money, formatInt } from './presentations.js';
-import { applyStockDelta, cargarInventario } from './products.js';
+import { cartTotals, stockIssues, quickCashOptions, evaluatePayments, money, formatInt } from './presentations.js';
+import { applyStockDelta, refreshStock, cargarInventario } from './products.js';
 import { showReceipt } from './receipt.js';
 
-const state = { method: 'efectivo', received: '', allowNegative: false, busy: false, requestId: null };
+const state = { method: 'efectivo', received: '', mix: { efectivo: '', tarjeta: '', transferencia: '' }, allowNegative: false, busy: false, requestId: null };
 
 // Intento de cobro cuyo resultado se desconoce (red caída). Si el cajero cierra y vuelve a
 // abrir el cobro con el MISMO carrito, se reutiliza el request_id: si la venta sí se había
@@ -47,6 +47,9 @@ export function openCheckout() {
 
     state.method = 'efectivo';
     state.received = '';
+    state.mix = { efectivo: '', tarjeta: '', transferencia: '' };
+    $('coReceived').value = '';
+    document.querySelectorAll('[data-mix]').forEach(i => { i.value = ''; });
     const sig = signature(currentTotals());
     state.requestId = pending && pending.sig === sig ? pending.id : newRequestId();
 
@@ -63,6 +66,18 @@ export function closeCheckout() {
 
 // ── Pantalla del cobro ───────────────────────────────────────
 
+/** Lo que entrega el cliente según el modo de pago: [{ method, amount }] */
+function paymentEntries(total) {
+    if (state.method === 'mixto') {
+        return Object.entries(state.mix).map(([method, v]) => ({ method, amount: Number(v) || 0 }));
+    }
+    if (state.method === 'efectivo') {
+        // Campo vacío = pago exacto
+        return [{ method: 'efectivo', amount: state.received === '' ? total : Number(state.received) || 0 }];
+    }
+    return [{ method: state.method, amount: total }];
+}
+
 function refresh() {
     const t = currentTotals();
     $('coSubtotal').textContent = money(t.subtotal);
@@ -78,27 +93,35 @@ function refresh() {
     });
 
     const cash = state.method === 'efectivo';
+    const mix = state.method === 'mixto';
     $('coCashBox').hidden = !cash;
+    $('coMixBox').hidden = !mix;
+    $('coChangeBox').hidden = !(cash || mix);
 
-    const confirmBtn = $('coConfirm');
-    let ok = true;
+    const ev = evaluatePayments(t.total, paymentEntries(t.total));
+
+    if (cash || mix) {
+        const box = $('coChangeBox');
+        box.classList.toggle('short', !ev.ok);
+        if (ev.ok) {
+            $('coChangeLabel').textContent = 'Cambio';
+            $('coChange').textContent = money(ev.change);
+        } else if (ev.reason === 'NONCASH_EXCEEDS_TOTAL') {
+            $('coChangeLabel').textContent = 'Tarjeta/transferencia pasan del total por';
+            $('coChange').textContent = money(ev.excess);
+        } else {
+            $('coChangeLabel').textContent = 'Faltan';
+            $('coChange').textContent = money(ev.remaining);
+        }
+    }
 
     if (cash) {
-        // Campo vacío = pago exacto
-        const received = state.received === '' ? t.total : Number(state.received);
-        const diff = received - t.total;
-        ok = diff >= 0;
-
-        $('coChangeBox').classList.toggle('short', !ok);
-        $('coChangeLabel').textContent = ok ? 'Cambio' : 'Faltan';
-        $('coChange').textContent = money(Math.abs(diff));
-
         $('coQuick').innerHTML = quickCashOptions(t.total).map(v =>
             `<button type="button" class="quick-btn" data-cash="${v}">${v === Math.round(t.total) ? 'Exacto' : money(v)}</button>`
         ).join('');
     }
 
-    confirmBtn.disabled = !ok || state.busy;
+    $('coConfirm').disabled = !ev.ok || state.busy;
     $('coConfirmLabel').textContent = `Registrar venta · ${money(t.total)}`;
 }
 
@@ -109,7 +132,10 @@ const ERRORS = {
     INVALID_DISCOUNT: 'El descuento no es válido.',
     NO_PRICE: 'Un producto no tiene precio de venta. Defínelo en Recepción.',
     INVALID_QTY: 'Hay una cantidad no válida en el carrito.',
-    EMPTY_SALE: 'El carrito está vacío.'
+    EMPTY_SALE: 'El carrito está vacío.',
+    NONCASH_EXCEEDS_TOTAL: 'Tarjeta y transferencia no pueden superar el total (no dan cambio). Ajusta los montos.',
+    INVALID_PAYMENT_AMOUNT: 'Hay un monto de pago no válido.',
+    INVALID_PAYMENT_METHOD: 'La forma de pago no es válida.'
 };
 const KNOWN_CODES = [...Object.keys(ERRORS), 'INSUFFICIENT_STOCK', 'PRICE_CHANGED', 'PRODUCT_NOT_FOUND', 'PRESENTATION_NOT_FOUND'];
 const errorCode = (msg) => KNOWN_CODES.find(code => String(msg).includes(code));
@@ -122,9 +148,9 @@ export async function confirmSale(e) {
     if (t.lines.length === 0) return;
     if (!requireOnline()) return;
 
-    const cash = state.method === 'efectivo';
-    const received = cash ? (state.received === '' ? t.total : Number(state.received)) : t.total;
-    if (cash && !(received >= t.total)) { notify(ERRORS.INSUFFICIENT_PAYMENT, 'error'); return; }
+    const ev = evaluatePayments(t.total, paymentEntries(t.total));
+    if (!ev.ok) { notify(ev.reason === 'SHORT' ? ERRORS.INSUFFICIENT_PAYMENT : ERRORS.NONCASH_EXCEEDS_TOTAL, 'error'); return; }
+    const payments = paymentEntries(t.total).filter(p => p.amount > 0);
 
     state.busy = true;
     pending = { sig: signature(t), id: state.requestId };
@@ -135,8 +161,7 @@ export async function confirmSale(e) {
     try {
         const { data: sale, error } = await sb.rpc('pos_complete_sale', {
             p_items: t.lines.map(l => ({ product_id: l.product.id, code_id: l.pres.codeId, qty: l.qty })),
-            p_payment_method: state.method,
-            p_amount_received: received,
+            p_payments: payments,
             p_discount: t.discount,
             p_expected_total: t.total,
             p_allow_negative: state.allowNegative,
@@ -146,11 +171,11 @@ export async function confirmSale(e) {
 
         // ── Éxito: la venta quedó guardada ──
         pending = null;
-        applyStockDelta(sale.items, -1);
         closeModal('checkoutModal');
         clearCart();
         state.requestId = null;
         showReceipt(sale, { justSold: true });
+        syncStockAfter(sale.items, -1);
 
     } catch (err) {
         const msg = err?.message || String(err);
@@ -186,6 +211,17 @@ export async function confirmSale(e) {
     if (retryWithNegative) return confirmSale();
 }
 
+/** Tras vender: lee el stock real de esos productos. Si falla la lectura, resta localmente. */
+async function syncStockAfter(items, sign) {
+    const ok = await refreshStock(items.map(i => i.product_id));
+    if (!ok) applyStockDelta(items, sign);
+    renderCart();
+}
+
+export function refreshCheckoutIfOpen() {
+    if ($('checkoutModal')?.classList.contains('active') && !state.busy) refresh();
+}
+
 async function refreshInventorySilently() {
     try { await cargarInventario(); renderCart(); if ($('checkoutModal')?.classList.contains('active')) refresh(); }
     catch (e) { logger.warn('No se pudo refrescar el inventario: ' + e.message); }
@@ -200,14 +236,28 @@ export function initCheckout() {
 
     document.querySelectorAll('[data-method]').forEach(b => b.addEventListener('click', () => {
         state.method = b.dataset.method;
-        state.received = '';
-        $('coReceived').value = '';
         refresh();
         if (state.method === 'efectivo') $('coReceived').focus();
+        else if (state.method === 'mixto') $('coMixEfectivo').focus();
         else $('coConfirm').focus();
     }));
 
     $('coReceived').addEventListener('input', (e) => { state.received = e.target.value.trim(); refresh(); });
+
+    // Pago mixto: cada campo guarda su monto; "Resto" completa con lo que falta
+    document.querySelectorAll('[data-mix]').forEach(input => input.addEventListener('input', () => {
+        state.mix[input.dataset.mix] = input.value.trim();
+        refresh();
+    }));
+    document.querySelectorAll('[data-fill]').forEach(btn => btn.addEventListener('click', () => {
+        const method = btn.dataset.fill;
+        const total = currentTotals().total;
+        const others = Object.entries(state.mix).filter(([m]) => m !== method).reduce((a, [, v]) => a + (Number(v) || 0), 0);
+        const rest = Math.max(0, Math.round(total - others));
+        state.mix[method] = rest ? String(rest) : '';
+        document.querySelector(`[data-mix="${method}"]`).value = state.mix[method];
+        refresh();
+    }));
 
     $('coQuick').addEventListener('click', (e) => {
         const b = e.target.closest('[data-cash]');

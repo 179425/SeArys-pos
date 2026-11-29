@@ -165,6 +165,33 @@ export function quickCashOptions(total) {
     return [...opts].sort((a, b) => a - b).slice(0, 5);
 }
 
+/** Evalúa un pago, simple o mixto. `entries` = [{ method, amount }] con lo que ENTREGA el cliente.
+ *  Reglas (las mismas del servidor):
+ *   · tarjeta y transferencia no pueden pasar del total: no generan cambio
+ *   · el cambio sale solo del efectivo
+ *  Devuelve { ok, reason, paid, remaining, change, excess, payments } donde `payments` es lo
+ *  que realmente cobró cada medio (el efectivo ya sin el cambio) y suma el total. */
+export function evaluatePayments(total, entries) {
+    total = Math.round(num(total));
+    const sum = (m) => entries.filter(e => e.method === m).reduce((a, e) => a + Math.max(0, num(e.amount)), 0);
+    const cash = sum('efectivo'), card = sum('tarjeta'), transfer = sum('transferencia');
+    const noncash = card + transfer;
+    const paid = cash + noncash;
+    const base = { paid, remaining: 0, change: 0, excess: 0, payments: [] };
+
+    if (noncash > total) return { ...base, ok: false, reason: 'NONCASH_EXCEEDS_TOTAL', excess: noncash - total };
+    if (paid < total)    return { ...base, ok: false, reason: 'SHORT', remaining: total - paid };
+
+    const change = paid - total;
+    const cashNet = cash - change;
+    const payments = [
+        { method: 'efectivo', amount: cashNet },
+        { method: 'tarjeta', amount: card },
+        { method: 'transferencia', amount: transfer }
+    ].filter(p => p.amount > 0);
+    return { ...base, ok: true, change, payments };
+}
+
 /** Formato de pesos con punto de miles, siempre igual en todos los navegadores. */
 export function formatInt(n) {
     const v = Math.round(num(n));

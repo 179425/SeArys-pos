@@ -19,6 +19,17 @@ mismos `products` y `product_codes`. Vende por presentaciones: unidad, caja, dis
 - El stock siempre se descuenta en **unidades**: 2 cajas ×12 = 24.
 - `5*código` agrega 5. Al buscar por nombre, cada resultado trae botones por presentación.
 
+## Pago mixto
+En el cobro, **Mixto** reparte el total entre efectivo, tarjeta y transferencia (el botón *Resto* completa lo que falta).
+Tarjeta y transferencia no pueden pasar del total (no dan cambio); el cambio sale solo del efectivo.
+El resumen del día reparte cada venta mixta en el medio que realmente cobró.
+
+## Stock en vivo
+El POS escucha los cambios de `products` y `product_codes` con Supabase Realtime: el stock y los precios se
+actualizan solos cuando otro puesto vende o Recepción registra algo. `supabase-pos.sql` agrega esas tablas a la
+publicación `supabase_realtime`. Si todo va bien, la barra superior dice **En línea · en vivo**. Si Realtime no
+está disponible el POS sigue funcionando: refresca el inventario cada 5 minutos y tras cada venta.
+
 ## Atajos
 `F2` buscar · `F4` cobrar · `Enter` agrega / registra · `Esc` cierra.
 

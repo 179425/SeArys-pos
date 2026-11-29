@@ -24,7 +24,8 @@ export const BUSINESS = {
 export const PAYMENT_METHODS = {
     efectivo:      'Efectivo',
     tarjeta:       'Tarjeta',
-    transferencia: 'Transferencia'
+    transferencia: 'Transferencia',
+    mixto:         'Mixto'
 };
 
 export const SALES_PAGE_SIZE = 25;

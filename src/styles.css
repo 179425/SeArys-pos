@@ -371,12 +371,13 @@ button:disabled { cursor: not-allowed; }
 .seg button { width: 42px; border: 0; background: var(--surface); font-weight: 800; color: var(--ink-2); }
 .seg button.active { background: var(--brand); color: #fff; }
 
-.methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.methods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .method {
     display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 8px;
     border: 2px solid var(--line-2); border-radius: var(--r-md); background: var(--surface);
     font-weight: 700; color: var(--ink-2);
 }
+.method { font-size: 13.5px; }
 .method .i { width: 24px; height: 24px; }
 .method:hover { border-color: var(--brand-600); }
 .method.active { border-color: var(--brand); background: var(--brand-50); color: var(--brand-700); }
@@ -393,6 +394,14 @@ button:disabled { cursor: not-allowed; }
 .change-box span { font-weight: 700; }
 .change-box strong { font-size: 32px; font-weight: 800; }
 .change-box.short { background: var(--danger-50); border-color: #fecaca; color: var(--danger); }
+
+/* Pago mixto */
+.mix-box { display: flex; flex-direction: column; gap: 10px; }
+.mix-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.mix-row label { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--ink-2); }
+.mix-row .field-input { font-weight: 800; font-size: 17px; }
+.fill-btn { min-height: 42px; padding: 0 14px; border: 1.5px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); font-weight: 700; font-size: 13px; color: var(--brand-700); }
+.fill-btn:hover { background: var(--brand-50); border-color: var(--brand-600); }
 
 /* ── Recibo en pantalla ─────────────────────────────────── */
 .receipt-body { display: flex; flex-direction: column; gap: 14px; background: var(--soft); }

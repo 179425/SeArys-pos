@@ -14,7 +14,7 @@ let byId = new Map();
 let codeIndex = { codes: new Map(), internal: new Map() };
 let searchIndex = [];   // [{ product, hay }] texto ya normalizado, para buscar rápido
 
-export const getProduct = (id) => byId.get(id);
+export const getProduct = (id) => byId.get(String(id));
 
 /** Descarga TODO el inventario paginando y le cuelga a cada producto sus presentaciones.
  *  Lanza el error si falla, para que quien llama decida qué hacer. */
@@ -60,7 +60,7 @@ async function attachCodes(products) {
 }
 
 function reindex() {
-    byId = new Map(inventory.map(p => [p.id, p]));
+    byId = new Map(inventory.map(p => [String(p.id), p]));
     codeIndex = buildCodeIndex(inventory);
     searchIndex = inventory.map(product => ({
         product,
@@ -99,7 +99,45 @@ export function searchProducts(query, limit = 8) {
  *  tras cada venta; el refresco periódico y el del servidor corrigen cualquier diferencia). */
 export function applyStockDelta(items, sign = -1) {
     for (const it of items || []) {
-        const p = byId.get(it.product_id);
+        const p = byId.get(String(it.product_id));
         if (p) p.quantity = (Number(p.quantity) || 0) + sign * (Number(it.stock_units) || 0);
     }
+}
+
+/** Lee de la base el stock REAL de unos productos (tras vender o anular).
+ *  Es un valor absoluto: si el aviso en vivo llega antes o después, el resultado es el mismo
+ *  y nunca se descuenta dos veces. Devuelve false si no pudo consultar. */
+export async function refreshStock(productIds) {
+    const ids = [...new Set((productIds || []).map(String))];
+    if (ids.length === 0) return true;
+    try {
+        const { data, error } = await sb.from('products').select('id, quantity').in('id', ids);
+        if (error) throw error;
+        for (const row of data) {
+            const p = byId.get(String(row.id));
+            if (p) p.quantity = row.quantity;
+        }
+        return true;
+    } catch (e) {
+        logger.warn('No se pudo leer el stock actualizado: ' + (e.message || e));
+        return false;
+    }
+}
+
+// Campos que cambian cómo se BUSCA un producto: si varían hay que reconstruir el índice.
+const SEARCH_FIELDS = ['name', 'barcode', 'internal_code'];
+
+/** Aplica una fila de `products` recibida en vivo. Devuelve:
+ *  'unknown'   → el producto no está cargado (hay que recargar el inventario)
+ *  'reindexed' → cambió algo que afecta la búsqueda
+ *  'updated'   → solo stock/precios/otros datos */
+export function applyProductChange(row) {
+    const product = row && byId.get(String(row.id));
+    if (!product) return 'unknown';
+    const searchChanged = SEARCH_FIELDS.some(f => row[f] !== undefined && row[f] !== product[f]);
+    const { codes } = product;          // las presentaciones viven aparte y no vienen en la fila
+    Object.assign(product, row);
+    product.codes = codes;
+    if (searchChanged) { reindex(); return 'reindexed'; }
+    return 'updated';
 }

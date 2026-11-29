@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     presentationsOf, presentationLabel, buildCodeIndex, lookupCode, parseQuantityPrefix,
     resolveLine, stockNeeds, stockIssues, discountAmount, cartTotals, quickCashOptions,
-    formatInt, money
+    formatInt, money, evaluatePayments
 } from '../src/js/presentations.js';
 
 const gaseosa = {
@@ -133,5 +133,37 @@ describe('efectivo y formato', () => {
         expect(formatInt(0)).toBe('0');
         expect(money(13000)).toBe('$13.000');
         expect(money(-500)).toBe('$-500');
+    });
+});
+
+describe('pago mixto', () => {
+    it('efectivo + transferencia exactos', () => {
+        const r = evaluatePayments(13000, [{ method: 'efectivo', amount: 5000 }, { method: 'transferencia', amount: 8000 }]);
+        expect(r).toMatchObject({ ok: true, change: 0 });
+        expect(r.payments).toEqual([{ method: 'efectivo', amount: 5000 }, { method: 'transferencia', amount: 8000 }]);
+    });
+    it('el cambio sale del efectivo y el efectivo neto descuenta el cambio', () => {
+        const r = evaluatePayments(13000, [{ method: 'efectivo', amount: 10000 }, { method: 'transferencia', amount: 8000 }]);
+        expect(r).toMatchObject({ ok: true, change: 5000 });
+        expect(r.payments).toEqual([{ method: 'efectivo', amount: 5000 }, { method: 'transferencia', amount: 8000 }]);
+    });
+    it('lo cobrado por medio siempre suma el total', () => {
+        const r = evaluatePayments(62370, [{ method: 'efectivo', amount: 100000 }, { method: 'tarjeta', amount: 20000 }]);
+        expect(r.payments.reduce((a, p) => a + p.amount, 0)).toBe(62370);
+    });
+    it('transferencia o tarjeta que pasan del total se rechazan (no dan cambio)', () => {
+        const r = evaluatePayments(13000, [{ method: 'transferencia', amount: 14000 }]);
+        expect(r).toMatchObject({ ok: false, reason: 'NONCASH_EXCEEDS_TOTAL', excess: 1000 });
+    });
+    it('pago incompleto indica cuánto falta', () => {
+        const r = evaluatePayments(13000, [{ method: 'efectivo', amount: 5000 }, { method: 'tarjeta', amount: 5000 }]);
+        expect(r).toMatchObject({ ok: false, reason: 'SHORT', remaining: 3000 });
+    });
+    it('un solo medio funciona igual que antes', () => {
+        expect(evaluatePayments(13000, [{ method: 'efectivo', amount: 20000 }])).toMatchObject({ ok: true, change: 7000, payments: [{ method: 'efectivo', amount: 13000 }] });
+        expect(evaluatePayments(13000, [{ method: 'tarjeta', amount: 13000 }]).payments).toEqual([{ method: 'tarjeta', amount: 13000 }]);
+    });
+    it('ignora montos vacíos o negativos', () => {
+        expect(evaluatePayments(1000, [{ method: 'efectivo', amount: '' }, { method: 'tarjeta', amount: -5 }]).ok).toBe(false);
     });
 });

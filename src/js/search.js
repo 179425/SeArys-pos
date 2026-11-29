@@ -28,6 +28,12 @@ function hideResults() {
     active = 0;
 }
 
+/** Repinta la lista abierta (el stock o los precios cambiaron en vivo). */
+export function refreshSearch() {
+    const box = $('searchResults');
+    if (box && !box.hidden) render();
+}
+
 export function cancelSearch() {
     clearTimeout(timer);
     hideResults();

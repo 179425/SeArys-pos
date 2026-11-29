@@ -38,9 +38,10 @@ create table if not exists public.pos_sales (
     total_iva       numeric(14,2) not null default 0,   -- IVA incluido en el total (informativo)
     total_amount    numeric(14,2) not null default 0,   -- subtotal - descuento
     payment_method  text          not null default 'efectivo'
-                    check (payment_method in ('efectivo','tarjeta','transferencia')),
+                    check (payment_method in ('efectivo','tarjeta','transferencia','mixto')),
     amount_received numeric(14,2) not null default 0,
     change_given    numeric(14,2) not null default 0,
+    payments        jsonb         not null default '[]'::jsonb,   -- [{method, amount}] cobrado por medio (efectivo ya sin el cambio)
     status          text          not null default 'completed'
                     check (status in ('completed','voided')),
     voided_at       timestamptz,
@@ -51,6 +52,12 @@ create table if not exists public.pos_sales (
 
 -- Si la tabla ya existía de una versión anterior de este script:
 alter table public.pos_sales add column if not exists request_id text;
+alter table public.pos_sales add column if not exists payments jsonb not null default '[]'::jsonb;
+
+-- Pago mixto: amplía los valores permitidos (también si el script ya se había ejecutado antes).
+alter table public.pos_sales drop constraint if exists pos_sales_payment_method_check;
+alter table public.pos_sales add constraint pos_sales_payment_method_check
+    check (payment_method in ('efectivo','tarjeta','transferencia','mixto'));
 
 alter sequence public.pos_sales_number_seq owned by public.pos_sales.sale_number;
 
@@ -67,6 +74,10 @@ create unique index if not exists pos_sales_request_uq  on public.pos_sales (req
 --     2 cajas de 12 descuentan 24.
 --   · p_expected_total es lo que vio el cajero; si el precio cambió mientras
 --     tanto se rechaza con PRICE_CHANGED en vez de cobrar otro valor.
+--   · Pago: p_payments = [{method, amount}] permite combinar medios (p. ej. parte en
+--     efectivo y parte por transferencia). Tarjeta y transferencia no pueden pasar del
+--     total (no generan cambio); el cambio sale solo del efectivo. Sin p_payments se usa
+--     el modo simple (p_payment_method + p_amount_received).
 --   · p_request_id identifica el intento de cobro. Si la red se corta justo al
 --     cobrar y el cajero reintenta, se devuelve la MISMA venta en vez de
 --     registrar otra y descontar el stock dos veces.
@@ -82,12 +93,13 @@ end $$;
 
 create function public.pos_complete_sale(
     p_items           jsonb,                  -- [{ product_id, code_id|null, qty }]
-    p_payment_method  text,
+    p_payment_method  text    default null,
     p_amount_received numeric default null,
     p_discount        numeric default 0,
     p_expected_total  numeric default null,
     p_allow_negative  boolean default false,
-    p_request_id      text    default null
+    p_request_id      text    default null,
+    p_payments        jsonb   default null     -- [{ method, amount }]
 ) returns jsonb
 language plpgsql
 as $$
@@ -113,6 +125,14 @@ declare
     v_total       numeric;
     v_received    numeric;
     v_change      numeric;
+    v_cash        numeric := 0;       -- efectivo entregado por el cliente
+    v_card        numeric := 0;
+    v_transfer    numeric := 0;
+    v_cash_net    numeric;            -- efectivo que realmente se queda (sin el cambio)
+    v_net         jsonb   := '[]'::jsonb;
+    v_method      text;
+    v_pay         jsonb;
+    v_amt         numeric;
     v_sale        public.pos_sales%rowtype;
 begin
     if p_request_id is not null then
@@ -125,7 +145,23 @@ begin
     if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
         raise exception 'EMPTY_SALE';
     end if;
-    if p_payment_method not in ('efectivo', 'tarjeta', 'transferencia') then
+    if p_payments is not null then
+        if jsonb_typeof(p_payments) <> 'array' or jsonb_array_length(p_payments) = 0 then
+            raise exception 'INVALID_PAYMENT_METHOD';
+        end if;
+        for v_pay in select * from jsonb_array_elements(p_payments) loop
+            v_amt := coalesce((v_pay->>'amount')::numeric, 0);
+            if v_amt < 0 then
+                raise exception 'INVALID_PAYMENT_AMOUNT';
+            end if;
+            case v_pay->>'method'
+                when 'efectivo'      then v_cash     := v_cash     + v_amt;
+                when 'tarjeta'       then v_card     := v_card     + v_amt;
+                when 'transferencia' then v_transfer := v_transfer + v_amt;
+                else raise exception 'INVALID_PAYMENT_METHOD';
+            end case;
+        end loop;
+    elsif p_payment_method is null or p_payment_method not in ('efectivo', 'tarjeta', 'transferencia') then
         raise exception 'INVALID_PAYMENT_METHOD';
     end if;
 
@@ -226,23 +262,47 @@ begin
         v_iva_total := round(v_iva_total * v_total / v_subtotal, 2);
     end if;
 
-    if p_payment_method = 'efectivo' then
-        v_received := coalesce(p_amount_received, v_total);
-        if v_received < v_total then
-            raise exception 'INSUFFICIENT_PAYMENT';
+    if p_payments is null then
+        -- Modo simple: un solo medio por el total
+        if p_payment_method = 'efectivo' then
+            v_cash := coalesce(p_amount_received, v_total);
+        elsif p_payment_method = 'tarjeta' then
+            v_card := v_total;
+        else
+            v_transfer := v_total;
         end if;
-        v_change := v_received - v_total;
-    else
-        v_received := v_total;
-        v_change   := 0;
     end if;
+
+    if v_card + v_transfer > v_total then
+        raise exception 'NONCASH_EXCEEDS_TOTAL';     -- tarjeta/transferencia no dan cambio
+    end if;
+    v_received := v_cash + v_card + v_transfer;
+    if v_received < v_total then
+        raise exception 'INSUFFICIENT_PAYMENT';
+    end if;
+    v_change   := v_received - v_total;
+    v_cash_net := v_cash - v_change;                 -- nunca negativo: v_total - tarjeta - transferencia
+
+    if v_cash_net > 0 then
+        v_net := v_net || jsonb_build_array(jsonb_build_object('method', 'efectivo', 'amount', v_cash_net));
+    end if;
+    if v_card > 0 then
+        v_net := v_net || jsonb_build_array(jsonb_build_object('method', 'tarjeta', 'amount', v_card));
+    end if;
+    if v_transfer > 0 then
+        v_net := v_net || jsonb_build_array(jsonb_build_object('method', 'transferencia', 'amount', v_transfer));
+    end if;
+    v_method := case jsonb_array_length(v_net)
+                    when 0 then 'efectivo'           -- venta de $0 (descuento total)
+                    when 1 then v_net->0->>'method'
+                    else 'mixto' end;
 
     insert into public.pos_sales
         (items, total_items, subtotal, discount, total_iva, total_amount,
-         payment_method, amount_received, change_given, request_id)
+         payment_method, amount_received, change_given, request_id, payments)
     values
         (v_lines, v_units_total, v_subtotal, v_discount, v_iva_total, v_total,
-         p_payment_method, v_received, v_change, nullif(p_request_id, ''))
+         v_method, v_received, v_change, nullif(p_request_id, ''), v_net)
     returning * into v_sale;
 
     return to_jsonb(v_sale);
@@ -291,6 +351,23 @@ begin
 end;
 $$;
 
+-- ── Stock en vivo (Supabase Realtime) ───────────────────────
+-- Publica los cambios de products y product_codes para que el POS vea el stock y los
+-- precios al instante, sin refrescar la página. Solo agrega esas tablas a la publicación
+-- de Realtime (no cambia datos ni permisos). Si ya estaban, no hace nada.
+do $$
+declare t text;
+begin
+    if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+        foreach t in array array['products', 'product_codes'] loop
+            if not exists (select 1 from pg_publication_tables
+                            where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+                execute format('alter publication supabase_realtime add table public.%I', t);
+            end if;
+        end loop;
+    end if;
+end $$;
+
 -- ── Seguridad (RLS) ─────────────────────────────────────────
 -- Igual que la recepción: clave "anon" sin inicio de sesión, acceso total.
 -- Para algo más estricto, activa Supabase Auth y cambia "to anon" por "to authenticated".
@@ -298,5 +375,5 @@ alter table public.pos_sales enable row level security;
 drop policy if exists pos_sales_all on public.pos_sales;
 create policy pos_sales_all on public.pos_sales for all to anon, authenticated using (true) with check (true);
 
-grant execute on function public.pos_complete_sale(jsonb, text, numeric, numeric, numeric, boolean, text) to anon, authenticated;
+grant execute on function public.pos_complete_sale(jsonb, text, numeric, numeric, numeric, boolean, text, jsonb) to anon, authenticated;
 grant execute on function public.pos_void_sale(text, text) to anon, authenticated;

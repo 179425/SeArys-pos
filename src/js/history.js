@@ -4,7 +4,7 @@
 import { $, escapeHtml, logger, notify, requireOnline, dayRangeISO, todayLocalISO, timeFmt, formatTicket } from './utils.js';
 import { sb, SALES_PAGE_SIZE, PAYMENT_METHODS } from './config.js';
 import { money, formatInt } from './presentations.js';
-import { applyStockDelta } from './products.js';
+import { applyStockDelta, refreshStock } from './products.js';
 import { showReceipt } from './receipt.js';
 import { renderCart } from './cart.js';
 
@@ -23,7 +23,7 @@ async function loadSummary(seq) {
     const rows = [];
     for (let from = 0; ; from += PAGE) {
         const { data, error } = await sb.from('pos_sales')
-            .select('total_amount, payment_method, status, total_items')
+            .select('total_amount, payment_method, payments, status, total_items')
             .gte('created_at', start).lt('created_at', end)
             .order('created_at').range(from, from + PAGE - 1);
         if (error) throw error;
@@ -33,12 +33,18 @@ async function loadSummary(seq) {
     if (seq !== state.seq) return;
 
     const ok = rows.filter(r => r.status === 'completed');
-    const by = (m) => ok.filter(r => r.payment_method === m).reduce((a, r) => a + Number(r.total_amount), 0);
+    // Cada venta aporta a cada medio lo que realmente cobró (un pago mixto se reparte).
+    // Las ventas anteriores al pago mixto no traen desglose: cuentan completas en su medio.
+    const by = (m) => ok.reduce((acc, r) => {
+        const pays = Array.isArray(r.payments) ? r.payments : [];
+        if (pays.length === 0) return acc + (r.payment_method === m ? Number(r.total_amount) : 0);
+        return acc + pays.filter(p => p.method === m).reduce((a, p) => a + Number(p.amount), 0);
+    }, 0);
     const total = ok.reduce((a, r) => a + Number(r.total_amount), 0);
 
     $('histSummary').innerHTML = `
         <div class="stat stat-main"><span>Vendido</span><strong>${money(total)}</strong><small>${formatInt(ok.length)} ${ok.length === 1 ? 'venta' : 'ventas'}</small></div>
-        ${Object.entries(PAYMENT_METHODS).map(([k, label]) =>
+        ${Object.entries(PAYMENT_METHODS).filter(([k]) => k !== 'mixto').map(([k, label]) =>
             `<div class="stat"><span>${label}</span><strong>${money(by(k))}</strong></div>`).join('')}
         <div class="stat"><span>Anuladas</span><strong>${formatInt(rows.length - ok.length)}</strong></div>`;
 }
@@ -60,6 +66,8 @@ function saleHtml(s) {
                         <span class="si-total">${money(it.line_total)}</span>
                     </div>`).join('')}
             </div>
+            ${Array.isArray(s.payments) && s.payments.length > 1
+                ? `<div class="sale-note">Pago: ${s.payments.map(p => `${escapeHtml(PAYMENT_METHODS[p.method] || p.method)} ${money(p.amount)}`).join(' · ')}</div>` : ''}
             ${Number(s.discount) > 0 ? `<div class="sale-note">Descuento: -${money(s.discount)}</div>` : ''}
             ${voided ? `<div class="sale-note warn">Anulada${s.void_reason ? ': ' + escapeHtml(s.void_reason) : ''}</div>` : ''}
             <div class="sale-actions">
@@ -147,7 +155,7 @@ async function voidSale(id) {
     try {
         const { error } = await sb.rpc('pos_void_sale', { p_sale_id: id, p_reason: reason });
         if (error) throw error;
-        applyStockDelta(sale.items, +1);   // el inventario en memoria recupera el stock
+        if (!(await refreshStock(sale.items.map(i => i.product_id)))) applyStockDelta(sale.items, +1);
         notify('Venta anulada y stock devuelto');
         renderCart();
         await cargarVentas(true);
