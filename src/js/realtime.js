@@ -40,3 +40,17 @@ export function startRealtime({ onChange, onReload, onStatus }) {
             }
         });
 }
+
+/** Pedidos de la tienda virtual: avisa al instante cuando llega uno nuevo o cambia alguno.
+ *  Si Realtime no está disponible, main.js refresca el contador cada minuto. */
+export function startOrdersRealtime({ onNew, onChange }) {
+    return sb.channel('pos-web-orders')
+        .on('postgres_changes', TABLE('pending_orders', 'INSERT'), (payload) => onNew(payload.new))
+        .on('postgres_changes', TABLE('pending_orders', 'UPDATE'), () => onChange())
+        .on('postgres_changes', TABLE('pending_orders', 'DELETE'), () => onChange())
+        .subscribe((status, err) => {
+            if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+                logger.warn(`Realtime de pedidos web: ${status}${err ? ' - ' + err.message : ''}`);
+            }
+        });
+}

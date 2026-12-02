@@ -7,8 +7,10 @@
 import { $, notify, escapeHtml, requireOnline, openModal, closeModal, logger } from './utils.js';
 import { sb, PAYMENT_METHODS } from './config.js';
 import {
-    resolveCart, currentDiscount, discountState, clearCart, renderCart, renderSummary, pruneCart
+    resolveCart, currentDiscount, discountState, clearCart, renderCart, renderSummary, pruneCart, webOrderState
 } from './cart.js';
+import { afterWebOrderChange } from './webOrders.js';
+import { orderErrorCode } from './webOrdersLogic.js';
 import { cartTotals, stockIssues, quickCashOptions, evaluatePayments, money, formatInt } from './presentations.js';
 import { applyStockDelta, refreshStock, cargarInventario } from './products.js';
 import { showReceipt } from './receipt.js';
@@ -19,7 +21,7 @@ const state = { method: 'efectivo', received: '', mix: { efectivo: '', tarjeta: 
 // abrir el cobro con el MISMO carrito, se reutiliza el request_id: si la venta sí se había
 // guardado, el servidor devuelve esa misma venta en lugar de registrar otra.
 let pending = null;   // { sig, id }
-const signature = (t) => t.lines.map(l => `${l.key}x${l.qty}`).join('|') + `|${t.total}`;
+const signature = (t) => (webOrderState.order?.id ?? '') + '#' + t.lines.map(l => `${l.key}x${l.qty}`).join('|') + `|${t.total}`;
 
 const newRequestId = () =>
     (globalThis.crypto?.randomUUID?.() ?? `r-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
@@ -44,6 +46,9 @@ export function openCheckout() {
         if (!confirm(`Stock insuficiente:\n${detail}\n\n¿Vender de todas formas? El inventario quedará en negativo.`)) return;
         state.allowNegative = true;
     }
+
+    const web = webOrderState.order;
+    $('checkoutTitle').textContent = web ? `Cobrar pedido web ${web.order_number}` : 'Cobrar';
 
     state.method = 'efectivo';
     state.received = '';
@@ -159,14 +164,20 @@ export async function confirmSale(e) {
     let retryWithNegative = false;
 
     try {
-        const { data: sale, error } = await sb.rpc('pos_complete_sale', {
+        const params = {
             p_items: t.lines.map(l => ({ product_id: l.product.id, code_id: l.pres.codeId, qty: l.qty })),
             p_payments: payments,
             p_discount: t.discount,
             p_expected_total: t.total,
             p_allow_negative: state.allowNegative,
             p_request_id: state.requestId
-        });
+        };
+        // Un pedido web se cobra con su propia función: registra la venta, descuenta el stock
+        // y marca el pedido como cobrado en la MISMA transacción (todo o nada).
+        const web = webOrderState.order;
+        const { data: sale, error } = web
+            ? await sb.rpc('pos_complete_web_order', { p_order_id: web.id, ...params })
+            : await sb.rpc('pos_complete_sale', params);
         if (error) throw error;
 
         // ── Éxito: la venta quedó guardada ──
@@ -176,14 +187,22 @@ export async function confirmSale(e) {
         state.requestId = null;
         showReceipt(sale, { justSold: true });
         syncStockAfter(sale.items, -1);
+        if (web) afterWebOrderChange();
 
     } catch (err) {
         const msg = err?.message || String(err);
         const code = errorCode(msg);
         logger.error('Error al registrar la venta: ' + msg);
-        if (code) pending = null;   // el servidor respondió y la venta NO se guardó
+        const orderCode = orderErrorCode(msg);
+        if (code || orderCode) pending = null;   // el servidor respondió y la venta NO se guardó
 
-        if (code === 'INSUFFICIENT_STOCK') {
+        if (orderCode) {
+            // Otro puesto (o el mismo, en otra pestaña) ya cobró o canceló este pedido.
+            notify('Este pedido web ya fue cobrado o cancelado. Se quitó de la venta.', 'error');
+            closeModal('checkoutModal');
+            clearCart();
+            afterWebOrderChange();
+        } else if (code === 'INSUFFICIENT_STOCK') {
             const name = msg.split('INSUFFICIENT_STOCK:')[1]?.trim() || 'un producto';
             // Otro puesto vendió mientras tanto: el cajero decide.
             retryWithNegative = confirm(`Stock insuficiente de «${name}».\n\n¿Vender de todas formas? El inventario quedará en negativo.`);

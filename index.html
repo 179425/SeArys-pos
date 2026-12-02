@@ -46,6 +46,10 @@
         <button id="tabVenta" class="tab active" role="tab" aria-selected="true" data-view="venta">
             <svg class="i"><use href="#i-cart"/></svg><span>Venta</span>
         </button>
+        <button id="tabPedidos" class="tab" role="tab" aria-selected="false" data-view="pedidos">
+            <svg class="i"><use href="#i-inbox"/></svg><span>Pedidos web</span>
+            <span id="webOrdersBadge" class="tab-badge" hidden aria-label="Pedidos pendientes">0</span>
+        </button>
         <button id="tabHistorial" class="tab" role="tab" aria-selected="false" data-view="historial">
             <svg class="i"><use href="#i-history"/></svg><span>Ventas del día</span>
         </button>
@@ -72,6 +76,8 @@
             </div>
             <div id="searchResults" class="search-results" hidden></div>
         </div>
+
+        <div id="webOrderBanner" class="web-banner" hidden></div>
 
         <div class="cart-panel">
             <div class="cart-head" aria-hidden="true">
@@ -108,6 +114,27 @@
             </button>
         </div>
     </aside>
+</main>
+
+<!-- ============================================
+     VISTA: PEDIDOS WEB (tienda virtual)
+     ============================================ -->
+<main id="viewPedidos" class="view">
+    <section class="history-wrap">
+        <div class="history-header">
+            <h2 class="history-title">Pedidos de la tienda web</h2>
+            <div class="history-tools">
+                <div class="seg wo-seg" role="group" aria-label="Filtrar pedidos">
+                    <button type="button" class="active" data-wofilter="pending">Pendientes</button>
+                    <button type="button" data-wofilter="done">Atendidos</button>
+                </div>
+                <button type="button" id="woRefresh" class="icon-btn dark" title="Recargar" aria-label="Recargar pedidos">
+                    <svg class="i"><use href="#i-refresh"/></svg>
+                </button>
+            </div>
+        </div>
+        <div id="webOrdersList" class="wo-list"></div>
+    </section>
 </main>
 
 <!-- ============================================

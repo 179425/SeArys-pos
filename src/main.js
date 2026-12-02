@@ -7,10 +7,13 @@ import { inventory, REFRESH_EVERY_MS } from './js/config.js';
 import { cargarInventario } from './js/products.js';
 import { renderCart, initCartEvents, clearCart, restoreSession, enableSessionSaving } from './js/cart.js';
 import { initSearch, focusSearch, refreshSearch } from './js/search.js';
-import { startRealtime } from './js/realtime.js';
+import { startRealtime, startOrdersRealtime } from './js/realtime.js';
 import { initCheckout, openCheckout, closeCheckout, refreshCheckoutIfOpen } from './js/checkout.js';
 import { initReceipt, closeReceipt } from './js/receipt.js';
 import { initHistory, cargarVentas } from './js/history.js';
+import {
+    initWebOrders, cargarPedidosWeb, refreshWebOrdersBadge, onNewWebOrder, onWebOrdersChanged, revalidateActiveWebOrder
+} from './js/webOrders.js';
 
 // ── Navegación ──────────────────────────────────────────────
 let view = 'venta';
@@ -19,12 +22,14 @@ function switchView(next) {
     view = next;
     $('viewVenta').classList.toggle('active', next === 'venta');
     $('viewHistorial').classList.toggle('active', next === 'historial');
+    $('viewPedidos').classList.toggle('active', next === 'pedidos');
     document.querySelectorAll('.tab').forEach(t => {
         const on = t.dataset.view === next;
         t.classList.toggle('active', on);
         t.setAttribute('aria-selected', String(on));
     });
     if (next === 'historial') cargarVentas(true);
+    else if (next === 'pedidos') cargarPedidosWeb(true);
     else focusSearch();
 }
 
@@ -111,11 +116,12 @@ async function startApp() {
     initCheckout();
     initReceipt(focusSearch);
     initHistory();
+    initWebOrders({ onOpenSale: () => switchView('venta') });
     setupShortcuts();
     renderCart();
 
     updateConnectionStatus(navigator.onLine);
-    window.addEventListener('online', () => { updateConnectionStatus(true); notify('Conexión restaurada'); refreshInventory({ quiet: true }); });
+    window.addEventListener('online', () => { updateConnectionStatus(true); notify('Conexión restaurada'); refreshInventory({ quiet: true }); refreshWebOrdersBadge(); });
     window.addEventListener('offline', () => { updateConnectionStatus(false); notify('Sin conexión: no podrás cobrar hasta que vuelva internet', 'error'); });
 
     $('find').placeholder = 'Cargando inventario…';
@@ -128,10 +134,15 @@ async function startApp() {
     if (ok) {
         if (restoreSession()) notify('Venta en curso restaurada');
         enableSessionSaving();
+        revalidateActiveWebOrder();   // si era un pedido web, comprueba que siga pendiente
     }
     renderCart();
     focusSearch();
     if (ok) startLiveInventory();
+    startOrdersRealtime({ onNew: onNewWebOrder, onChange: onWebOrdersChanged });
+
+    // Respaldo del tiempo real: el contador de pedidos web se renueva cada minuto.
+    setInterval(() => { if (navigator.onLine) refreshWebOrdersBadge(); }, 60 * 1000);
 
     // El stock y los precios cambian desde Recepción u otros puestos: se refrescan solos
     setInterval(() => {

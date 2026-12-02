@@ -18,6 +18,10 @@ const MAX_QTY = 9999;
 // El descuento vive aquí porque el resumen lateral lo muestra y el cobro lo edita.
 export const discountState = { mode: 'amount', value: 0 };
 
+// Pedido web que se está cobrando en este momento (o null para una venta normal).
+// Al cobrar se usa pos_complete_web_order, que cierra el pedido en la misma operación.
+export const webOrderState = { order: null };   // { id, order_number, customer_name, subtotal, total }
+
 /** Líneas listas para mostrar y cobrar. */
 export function resolveCart() {
     const out = [];
@@ -71,6 +75,17 @@ export function clearCart() {
     cart.length = 0;
     discountState.mode = 'amount';
     discountState.value = 0;
+    webOrderState.order = null;
+    renderCart();
+}
+
+/** Reemplaza la venta por las líneas de un pedido web y lo deja "enganchado" para cobrarlo. */
+export function loadWebOrder(ref, lines) {
+    cart.length = 0;
+    cart.push(...lines);
+    discountState.mode = 'amount';
+    discountState.value = 0;
+    webOrderState.order = ref;
     renderCart();
 }
 
@@ -151,7 +166,31 @@ export function renderCart(flashKey) {
         }
     }
     renderSummary(lines);
+    renderWebOrderBanner(lines);
     saveSession();
+}
+
+/** Aviso sobre el carrito: qué pedido web se está cobrando y qué conviene saber de él. */
+function renderWebOrderBanner(lines = resolveCart()) {
+    const box = $('webOrderBanner');
+    if (!box) return;
+    const o = webOrderState.order;
+    box.hidden = !o;
+    if (!o) { box.innerHTML = ''; return; }
+
+    const notes = [];
+    const delivery = Math.round(o.total - o.subtotal);
+    if (delivery > 0) notes.push(`Incluye domicilio de ${money(delivery)}: cóbralo aparte, la venta del POS solo suma productos.`);
+    const sub = cartTotals(lines).subtotal;
+    if (Math.abs(sub - o.subtotal) >= 1) notes.push(`Hoy los productos suman ${money(sub)}; el cliente vio ${money(o.subtotal)}.`);
+
+    box.innerHTML = `
+        <div class="wb-main">
+            <strong>Pedido web ${escapeHtml(o.order_number)}</strong>
+            ${o.customer_name ? `<span>· ${escapeHtml(o.customer_name)}</span>` : ''}
+            ${notes.map(n => `<small>${escapeHtml(n)}</small>`).join('')}
+        </div>
+        <button type="button" class="btn-secondary" data-act="drop-web-order">Soltar pedido</button>`;
 }
 
 /** Descuento en pesos según lo escrito en el cobro (se recalcula si cambia el subtotal). */
@@ -219,7 +258,7 @@ export function saveSession() {
     if (!sessionReady) return;
     try {
         localStorage.setItem(SESSION_KEY, JSON.stringify({
-            cart, discount: discountState
+            cart, discount: discountState, webOrder: webOrderState.order
         }));
     } catch (e) { logger.warn('No se pudo guardar la venta en curso: ' + e.message); }
 }
@@ -240,7 +279,13 @@ export function restoreSession() {
             discountState.mode = s.discount.mode;
             discountState.value = Math.max(0, Number(s.discount.value) || 0);
         }
+        const w = s.webOrder;
+        webOrderState.order = w && w.id && w.order_number
+            ? { id: String(w.id), order_number: String(w.order_number), customer_name: String(w.customer_name || ''),
+                subtotal: Number(w.subtotal) || 0, total: Number(w.total) || 0 }
+            : null;
         pruneCart();
+        if (cart.length === 0) webOrderState.order = null;
         return cart.length > 0;
     } catch (e) {
         logger.warn('Venta guardada ilegible, se ignora: ' + e.message);
