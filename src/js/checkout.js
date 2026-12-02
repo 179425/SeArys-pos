@@ -202,6 +202,8 @@ export async function confirmSale(e) {
             closeModal('checkoutModal');
             clearCart();
             afterWebOrderChange();
+        } else if (/Could not find the function.*pos_complete_web_order/i.test(msg)) {
+            notify('Falta instalar los pedidos web en Supabase: ejecuta supabase-pedidos-web.sql en el SQL Editor (README, paso 2).', 'error');
         } else if (code === 'INSUFFICIENT_STOCK') {
             const name = msg.split('INSUFFICIENT_STOCK:')[1]?.trim() || 'un producto';
             // Otro puesto vendió mientras tanto: el cajero decide.

@@ -268,3 +268,13 @@ end $$;
 --   · Quita el grant a anon de pos_complete_web_order (la tienda no la necesita).
 grant execute on function public.web_create_order(text, jsonb, numeric, numeric, jsonb) to anon, authenticated, service_role;
 grant execute on function public.pos_complete_web_order(text, jsonb, text, numeric, numeric, numeric, boolean, text, jsonb) to anon, authenticated, service_role;
+
+-- ── 6. Refrescar la caché de la API ─────────────────────────
+-- Sin esto, Supabase puede tardar en "ver" las funciones nuevas y el POS responde
+-- "Could not find the function ... in the schema cache".
+notify pgrst, 'reload schema';
+
+-- Para comprobar que quedaron instaladas (deben salir 2 filas):
+--   select proname from pg_proc
+--    where pronamespace = 'public'::regnamespace
+--      and proname in ('web_create_order', 'pos_complete_web_order');
